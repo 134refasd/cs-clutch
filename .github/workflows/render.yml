@@ -1,0 +1,95 @@
+name: Render demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: "Demo file name (without .dem)"
+        default: "UZBM_aim_sk_ak_m4_20261213_120734"
+      seconds:
+        description: "Video length in seconds"
+        default: "25"
+
+jobs:
+  render:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DISPLAY: ":99"
+      SDL_AUDIODRIVER: dummy
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packages
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y xvfb ffmpeg unzip curl libsdl2-2.0-0 libfreetype6 \
+            libgl1-mesa-dri libgl1 libglx-mesa0 lib32gcc-s1 lib32stdc++6 x11-utils
+
+      - name: Download game files (steamcmd, anonymous)
+        run: |
+          mkdir -p steamcmd game && cd steamcmd
+          curl -sL https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz | tar xz
+          for i in 1 2 3; do
+            ./steamcmd.sh +force_install_dir "$GITHUB_WORKSPACE/game" +login anonymous \
+              +app_set_config 90 mod cstrike +app_update 90 validate +quit || true
+          done
+          ls "$GITHUB_WORKSPACE/game"
+
+      - name: Download Xash3D FWGS + cs16-client
+        run: |
+          mkdir -p xash cs16
+          echo "--- xash assets"; gh release view continuous -R FWGS/xash3d-fwgs --json assets -q '.assets[].name'
+          gh release download continuous -R FWGS/xash3d-fwgs -p '*linux-amd64*' -D xash
+          echo "--- cs16 assets"; gh release view continuous -R Velaron/cs16-client --json assets -q '.assets[].name'
+          gh release download continuous -R Velaron/cs16-client -p '*linux-amd64*' -D cs16
+          cd xash
+          for f in *.tar.gz; do [ -e "$f" ] && tar xzf "$f"; done
+          for f in *.zip; do [ -e "$f" ] && unzip -oq "$f"; done
+          for f in *.AppImage; do [ -e "$f" ] && chmod +x "$f" && "./$f" --appimage-extract >/dev/null && mv squashfs-root/* . ; done
+          cd ../cs16
+          for f in *.zip; do [ -e "$f" ] && unzip -oq "$f"; done
+          for f in *.tar.gz; do [ -e "$f" ] && tar xzf "$f"; done
+          cd ..
+          find xash cs16 -maxdepth 3 | head -60
+
+      - name: Assemble game folder
+        run: |
+          cp -a xash/. game/
+          cp -a cs16/. game/
+          cp "${{ github.event.inputs.demo }}.dem" game/cstrike/
+          chmod +x game/xash3d 2>/dev/null || true
+          find game -maxdepth 2 -name 'xash3d*' -o -maxdepth 3 -name 'client*.so' | head
+
+      - name: Play demo and record
+        run: |
+          Xvfb :99 -screen 0 1280x720x24 &
+          sleep 3
+          cd game
+          export LD_LIBRARY_PATH="$PWD:$LD_LIBRARY_PATH"
+          (./xash3d -game cstrike -windowed -width 1280 -height 720 -ref soft \
+            +volume 0 +playdemo "${{ github.event.inputs.demo }}" > "$GITHUB_WORKSPACE/xash.log" 2>&1 &)
+          sleep 15
+          xdpyinfo | head -3 || true
+          ffmpeg -y -f x11grab -video_size 1280x720 -framerate 30 -i :99 \
+            -t "${{ github.event.inputs.seconds }}" -c:v libx264 -preset veryfast -pix_fmt yuv420p \
+            "$GITHUB_WORKSPACE/clutch.mp4"
+        continue-on-error: true
+
+      - name: Screenshot (debug)
+        if: always()
+        run: |
+          ffmpeg -y -f x11grab -video_size 1280x720 -i :99 -frames:v 1 shot.png || true
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: |
+            clutch.mp4
+            shot.png
+            xash.log
+          if-no-files-found: warn
