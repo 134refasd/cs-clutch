@@ -44,7 +44,7 @@ jobs:
           echo "--- xash assets"; gh release view continuous -R FWGS/xash3d-fwgs --json assets -q '.assets[].name'
           gh release download continuous -R FWGS/xash3d-fwgs -p '*linux-amd64*' -D xash
           echo "--- cs16 assets"; gh release view continuous -R Velaron/cs16-client --json assets -q '.assets[].name'
-          gh release download continuous -R Velaron/cs16-client -p '*linux-amd64*' -D cs16
+          gh release download continuous -R Velaron/cs16-client -p 'CS16Client-Linux-x86_64.tar.gz' -D cs16
           cd xash
           for f in *.tar.gz; do [ -e "$f" ] && tar xzf "$f"; done
           for f in *.zip; do [ -e "$f" ] && unzip -oq "$f"; done
